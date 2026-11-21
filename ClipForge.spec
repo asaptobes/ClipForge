@@ -12,6 +12,9 @@ ROOT = os.path.abspath(os.getcwd())
 FFMPEG_DIR = os.path.join(ROOT, "vendor", "ffmpeg")
 
 datas = [(os.path.join(ROOT, "clipforge", "resources"), os.path.join("clipforge", "resources"))]
+# phone remote: the mobile web page, manifest icons (served by clipforge.remote.server)
+datas.append((os.path.join(ROOT, "clipforge", "remote", "web"),
+              os.path.join("clipforge", "remote", "web")))
 if os.path.isfile(os.path.join(FFMPEG_DIR, "ffmpeg.exe")):
     # Shipped as plain data so PyInstaller does not rewrite the binaries; found at
     # run time by clipforge.paths.find_tool() under <bundle>/ffmpeg/.

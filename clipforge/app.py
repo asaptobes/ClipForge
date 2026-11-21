@@ -20,6 +20,9 @@ def _parse(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--export-test", metavar="DIR",
                         help="make a synthetic clip, edit and export it in DIR, verify the "
                              "result, then exit (0 = OK); used to validate the packaged app")
+    parser.add_argument("--remote", action="store_true",
+                        help="start with the phone remote enabled for this session and the "
+                             "window minimised")
     parser.add_argument("--version", action="version", version=f"{__app_name__} {__version__}")
     return parser.parse_args(list(argv))
 
@@ -93,14 +96,32 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                              f"ClipForge could not start:\n\n{exc}\n\nDetails: {log_path}")
         return 1
 
-    window.show()
+    if args.remote:
+        window.showMinimized()
+    else:
+        window.show()
     if splash is not None:
         splash.finish(window)
-    if args.path:
-        QTimer.singleShot(100, lambda: window.open_path(os.path.abspath(args.path)))
+
+    remote = None
+    if not (args.smoke_test or args.export_test):
+        try:
+            from .remote.controller import RemoteController
+            remote = RemoteController(settings, app, window=window)
+            if args.remote:
+                remote.start_forced()
+            elif settings.remote_enabled:
+                remote.apply()
+            if args.remote and remote.running:
+                _print_remote_links(settings)
+            elif remote.error:
+                log.warning("Phone remote not started: %s", remote.error)
+        except Exception:  # noqa: BLE001 - the remote must never stop the editor from starting
+            log.exception("Phone remote could not be started")
 
     from .ui.support_dialog import prompt_allowed, show_support_dialog
-    if prompt_allowed(settings, smoke_test=args.smoke_test, export_test=bool(args.export_test)):
+    if not args.remote and prompt_allowed(settings, smoke_test=args.smoke_test,
+                                          export_test=bool(args.export_test)):
         QTimer.singleShot(600,
                           lambda: show_support_dialog(settings, window))
 
@@ -137,8 +158,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         QTimer.singleShot(500, lambda: _export_selftest(app, window, args.export_test, log))
 
     code = app.exec()
+    if remote is not None:
+        remote.shutdown()
     log.info("Exiting with code %s", code)
     return code
+
+
+def _print_remote_links(settings) -> None:
+    """``--remote``: tell the person who started it where to point the phone (stdout only;
+    the links hold the access token, so they are never written to the log)."""
+    from .remote import netinfo
+    try:
+        for label, url in netinfo.access_urls(settings.remote_token, settings.remote_port,
+                                              settings.remote_allow_network):
+            print(f"Phone remote ({label}): {url}", flush=True)
+    except Exception:  # noqa: BLE001 - stdout may not exist in the windowed build
+        pass
 
 
 def _export_selftest(app, window, folder: str, log) -> None:

@@ -8,8 +8,9 @@ import shutil
 from typing import Optional
 
 from PySide6.QtCore import Qt, Slot
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QGridLayout, QHBoxLayout, QMessageBox,
-                               QProgressBar, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QGridLayout,
+                               QHBoxLayout, QLineEdit, QMessageBox, QProgressBar, QSpinBox,
+                               QVBoxLayout, QWidget)
 
 from .. import __app_name__, __version__, paths
 from ..media import ffmpeg
@@ -18,6 +19,9 @@ try:  # the downloader updater lives in the media package; the dialog works with
     from ..media.ytdlp_update import UpdateJob, clear_override, installed_version
 except ImportError:  # pragma: no cover - only while the module is missing
     UpdateJob = clear_override = installed_version = None
+from ..remote import auth as remote_auth
+from ..remote import autostart, netinfo
+from ..remote import controller as remote_ctl
 from ..settings import Settings
 from .support_dialog import open_support_page
 from .widgets import (DOT, PathField, folder_problem, heading, hseparator, make_label,
@@ -95,6 +99,7 @@ class SettingsDialog(QDialog):
         self._cache_token = 0
         self._update_job = None
         self._update_running = False
+        self._remote_token = settings.remote_token
         self._build()
         self.load_from(settings)
         self._refresh_cache_size()
@@ -170,6 +175,8 @@ class SettingsDialog(QDialog):
                                      "faint", wrap=True, shrinkable=False))
         self._refresh_ytdlp_version()
 
+        self._build_remote_section()
+
         self._section("Support")
         self.support_check = QCheckBox("Show the thank-you message at startup")
         self._add_row("", self.support_check)
@@ -220,6 +227,86 @@ class SettingsDialog(QDialog):
         for field in self.path_fields():
             field.changed.connect(lambda _p: self.error_label.setVisible(False))
 
+    def _build_remote_section(self) -> None:
+        self._section("Phone remote")
+        self.remote_check = QCheckBox("Enable the phone remote (clip from your phone while this PC works)")
+        self._add_row("", self.remote_check)
+        self.remote_status = make_label("", "dim", wrap=True, shrinkable=False)
+        self._add_row("Status", self.remote_status)
+        self.remote_port = QSpinBox()
+        self.remote_port.setRange(1024, 65535)
+        self._add_row("Port", self.remote_port)
+        self.remote_network_check = QCheckBox("Allow other devices on my network / Tailscale")
+        self._add_row("", self.remote_network_check)
+        self.remote_output_field = PathField(dialog_title="Phone remote output folder")
+        self._add_row("Output folder", self.remote_output_field)
+        self.remote_urls_box = QVBoxLayout()
+        self.remote_urls_box.setSpacing(6)
+        self._add_row("Open on phone", self.remote_urls_box)
+        token_row = QHBoxLayout()
+        self.remote_regen_button = plain_button("Regenerate access token", "retry")
+        token_row.addWidget(self.remote_regen_button)
+        token_row.addStretch(1)
+        self._add_row("", token_row)
+        self.autostart_check = QCheckBox("Start ClipForge with Windows (phone remote)")
+        self.autostart_check.setEnabled(autostart.is_supported())
+        self._add_row("", self.autostart_check)
+        self._add_row("", make_label(
+            "The link contains a private access token: treat it like a password. "
+            "Tailscale is the safest way to reach this PC away from home. Never "
+            "port-forward this port to the internet. Set Windows sleep to Never while "
+            "plugged in so the PC stays reachable.", "faint", wrap=True, shrinkable=False))
+        self.remote_check.toggled.connect(self._on_remote_toggled)
+        self.remote_port.valueChanged.connect(lambda _v: self._refresh_remote_urls())
+        self.remote_network_check.toggled.connect(lambda _v: self._refresh_remote_urls())
+        self.remote_regen_button.clicked.connect(self.regenerate_remote_token)
+
+    def _on_remote_toggled(self, on: bool) -> None:
+        if on and len(self._remote_token) < remote_auth.MIN_TOKEN_LENGTH:
+            self._remote_token = remote_auth.new_token()
+        self._refresh_remote_urls()
+
+    def regenerate_remote_token(self) -> None:
+        """New token (applied on Save; old links and signed-in phones stop working)."""
+        self._remote_token = remote_auth.new_token()
+        self._refresh_remote_urls()
+
+    def remote_links(self) -> list[tuple[str, str]]:
+        """``[(label, url)]`` for the form's current port / network choice."""
+        token = self._remote_token if self.remote_check.isChecked() else ""
+        return netinfo.access_urls(token, self.remote_port.value(),
+                                   self.remote_network_check.isChecked())
+
+    def _refresh_remote_urls(self) -> None:
+        while self.remote_urls_box.count():
+            item = self.remote_urls_box.takeAt(0)
+            if item.layout() is not None:
+                while item.layout().count():
+                    w = item.layout().takeAt(0).widget()
+                    if w is not None:
+                        w.deleteLater()
+            elif item.widget() is not None:
+                item.widget().deleteLater()
+        ctl = remote_ctl.current()
+        self.remote_status.setText(ctl.status_text() if ctl else "Stopped.")
+        if not self.remote_check.isChecked():
+            self.remote_urls_box.addWidget(make_label(
+                "Turn the remote on and save to get the private link.", "faint"))
+            return
+        for label, url in self.remote_links():
+            row = QHBoxLayout()
+            tag = make_label(label, "dim")
+            tag.setMinimumWidth(92)
+            edit = QLineEdit(url)
+            edit.setReadOnly(True)
+            edit.setCursorPosition(0)
+            copy = plain_button("Copy")
+            copy.clicked.connect(lambda _c=False, u=url: QApplication.clipboard().setText(u))
+            row.addWidget(tag)
+            row.addWidget(edit, 1)
+            row.addWidget(copy)
+            self.remote_urls_box.addLayout(row)
+
     def _section(self, text: str) -> None:
         h = heading(text)
         h.setContentsMargins(0, 6 if self._row else 0, 0, 0)
@@ -237,7 +324,8 @@ class SettingsDialog(QDialog):
         self._row += 1
 
     def path_fields(self) -> list[PathField]:
-        return [self.download_field, self.export_field, self.cache_field, self.temp_field]
+        return [self.download_field, self.export_field, self.cache_field, self.temp_field,
+                self.remote_output_field]
 
     # ---------------------------------------------------------------- values
     def load_from(self, s: Settings) -> None:
@@ -251,6 +339,15 @@ class SettingsDialog(QDialog):
         _select(self.hw_combo, s.hw_accel)
         _select(self.theme_combo, s.theme)
         self.support_check.setChecked(s.show_support_prompt)
+        self.remote_check.setChecked(s.remote_enabled)
+        self.remote_port.setValue(s.remote_port)
+        self.remote_network_check.setChecked(s.remote_allow_network)
+        self.remote_output_field.set_path(s.remote_output_dir)
+        self.autostart_check.setChecked(autostart.is_enabled())
+        self._remote_token = s.remote_token
+        if s.remote_enabled and not self._remote_token:
+            self._remote_token = remote_auth.new_token()
+        self._refresh_remote_urls()
 
     def restore_defaults(self) -> None:
         """Reset the form to the factory defaults (applied only when saved)."""
@@ -258,7 +355,7 @@ class SettingsDialog(QDialog):
         self.error_label.setVisible(False)
 
     def validate(self, create: bool = False) -> Optional[str]:
-        names = ["Downloads", "Exports", "Cache", "Temporary files"]
+        names = ["Downloads", "Exports", "Cache", "Temporary files", "Phone remote output"]
         for name, field in zip(names, self.path_fields()):
             problem = folder_problem(field.path(), create=create)
             if problem:
@@ -283,9 +380,35 @@ class SettingsDialog(QDialog):
         s.hw_accel = str(self.hw_combo.currentData())
         s.theme = str(self.theme_combo.currentData())
         s.show_support_prompt = self.support_check.isChecked()
+        s.remote_enabled = self.remote_check.isChecked()
+        s.remote_port = self.remote_port.value()
+        s.remote_allow_network = self.remote_network_check.isChecked()
+        s.remote_output_dir = self.remote_output_field.path() or s.remote_output_dir
+        if s.remote_enabled and len(self._remote_token) < remote_auth.MIN_TOKEN_LENGTH:
+            self._remote_token = remote_auth.new_token()
+        s.remote_token = self._remote_token
         s.save()
+        if autostart.is_supported() and self.autostart_check.isChecked() != autostart.is_enabled():
+            if not autostart.set_enabled(self.autostart_check.isChecked()):
+                QMessageBox.warning(self, "Start with Windows",
+                                    "Windows did not allow changing the start-up entry.")
+        self._apply_remote()
         self.accept()
         return True
+
+    def _apply_remote(self) -> None:
+        """Start, stop or restart the running remote to match the saved settings."""
+        try:
+            ctl = remote_ctl.current()
+            if ctl is None and self.settings.remote_enabled:
+                ctl = remote_ctl.RemoteController(self.settings, QApplication.instance(),
+                                                  window=self.parent())
+            if ctl is not None:
+                ctl.apply()
+                if ctl.error:
+                    QMessageBox.warning(self, "Phone remote", ctl.error)
+        except Exception:  # noqa: BLE001
+            log.exception("Could not apply the phone remote settings")
 
     # ----------------------------------------------------------------- cache
     def _refresh_cache_size(self) -> None:

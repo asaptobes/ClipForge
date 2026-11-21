@@ -19,6 +19,11 @@ HW_ACCEL_CHOICES = ["auto", "on", "off"]
 THEME_CHOICES = ["dark", "midnight", "light"]
 
 
+def default_remote_dir() -> str:
+    """Where the phone remote writes finished clips: ``~/Videos/ClipForge Remote``."""
+    return str(Path.home() / "Videos" / "ClipForge Remote")
+
+
 @dataclass
 class Settings:
     download_dir: str = field(default_factory=lambda: str(paths.default_download_dir()))
@@ -37,6 +42,12 @@ class Settings:
     splitter_vertical: str = ""
     volume: float = 1.0
     show_support_prompt: bool = True
+    # phone remote (private single-user web remote; off by default)
+    remote_enabled: bool = False
+    remote_port: int = 8765
+    remote_allow_network: bool = False       # False: 127.0.0.1 only; True: 0.0.0.0
+    remote_output_dir: str = field(default_factory=default_remote_dir)
+    remote_token: str = ""                   # long random access token ("" until first enable)
 
     _path: Optional[Path] = field(default=None, repr=False, compare=False)
 
@@ -80,6 +91,13 @@ class Settings:
         if self.theme not in THEME_CHOICES:
             self.theme = "dark"
         self.volume = min(1.0, max(0.0, float(self.volume))) if self.volume == self.volume else 1.0
+        if not (1024 <= self.remote_port <= 65535):
+            self.remote_port = 8765
+        if not (isinstance(self.remote_token, str) and self.remote_token.isascii()
+                and self.remote_token.isprintable() and " " not in self.remote_token):
+            self.remote_token = ""
+        if not self.remote_output_dir.strip():
+            self.remote_output_dir = default_remote_dir()
         self.recent_projects = [p for p in self.recent_projects if isinstance(p, str) and p][:10]
 
     def save(self) -> None:
@@ -117,3 +135,6 @@ class Settings:
 
     def export_path(self) -> Path:
         return paths.ensure_dir(self.export_dir)
+
+    def remote_output_path(self) -> Path:
+        return paths.ensure_dir(self.remote_output_dir)

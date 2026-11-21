@@ -93,6 +93,15 @@ The output is first written as `<name>.partial.mp4` and renamed when complete, s
 
 If a source file has moved, ClipForge shows it as offline when a project opens. Right-click the clip in the media list and choose **Relink…** to point to the new file. Exports refuse to run while media is offline.
 
+## Phone remote
+
+An optional, private web remote lets you clip from your phone while your PC does the work
+(download, trim, 9:16 reframe, captions, export) and then download the MP4 to the phone.
+It is off by default, needs no cloud and adds no dependencies. Enable it in Settings, Phone
+remote (or start with `--remote`); it is protected by a long random access token and is
+meant for Tailscale or your home network, never for the open internet. Setup, autostart
+and security notes: [docs/phone-remote.md](docs/phone-remote.md).
+
 ## Keyboard shortcuts
 
 | Action | Shortcut |

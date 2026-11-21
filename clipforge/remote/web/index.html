@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#131417">
+<meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Clip Remote">
+<title>ClipForge Remote</title>
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<style>
+:root{
+  --bg:#131417; --panel:#1b1d21; --inset:#15161a; --raised:#262930; --raised-hi:#30343c;
+  --line:#2c2f36; --line-hi:#3c414a; --text:#e7e9ec; --dim:#a3a9b3; --faint:#6c727c;
+  --accent:#4d8dff; --accent-hi:#6aa0ff; --on-accent:#fff; --danger:#ff5f6b; --ok:#3fcf8e; --warn:#f2b441;
+  color-scheme:dark;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{background:var(--bg)}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  padding:max(12px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));}
+main{max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+header{display:flex;align-items:center;gap:10px;padding:4px 2px}
+header img{width:32px;height:32px;border-radius:8px}
+h1{font-size:18px;margin:0;flex:1}
+.pill{font-size:12px;color:var(--dim);border:1px solid var(--line);border-radius:99px;padding:3px 10px;white-space:nowrap}
+.pill i{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--faint);margin-right:6px}
+.pill.on i{background:var(--ok)} .pill.off i{background:var(--danger)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:12px}
+h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin:0}
+label.l{font-size:13px;color:var(--dim);display:block;margin-bottom:6px}
+.row{display:flex;gap:8px}
+input[type=text],input[type=url]{width:100%;min-height:48px;background:var(--inset);color:var(--text);border:1px solid var(--line-hi);
+  border-radius:10px;padding:0 12px;font:inherit;outline:none}
+input:focus{border-color:var(--accent)}
+button{font:inherit;color:var(--text);background:var(--raised);border:1px solid var(--line-hi);border-radius:10px;min-height:48px;
+  padding:0 16px;cursor:pointer;touch-action:manipulation}
+button:active{background:var(--raised-hi)}
+button:disabled{opacity:.45}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:650;width:100%;min-height:54px;font-size:17px}
+button.primary:active{background:var(--accent-hi)}
+button.danger{color:var(--danger)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{min-height:44px;padding:0 14px;border-radius:99px;background:var(--inset);border:1px solid var(--line-hi);color:var(--dim)}
+.chip[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600}
+.chip:disabled{opacity:.35}
+.site{display:none;align-items:center;gap:10px}
+.site.show{display:flex}
+.site img{width:72px;height:44px;object-fit:cover;border-radius:8px;background:var(--inset)}
+.site .t{min-width:0}
+.site .t b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tag{display:inline-block;font-size:12px;border-radius:99px;padding:1px 9px;background:var(--selection,#24385c);color:var(--accent-hi);margin-right:6px}
+.muted{color:var(--dim);font-size:13px}
+.err{color:var(--danger);font-size:14px}
+.switch{display:flex;align-items:center;justify-content:space-between;min-height:48px;gap:12px}
+.switch button{min-width:64px}
+.times{display:none;gap:10px}
+.times.show{display:flex}
+.times>div{flex:1}
+.job{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--inset);display:flex;flex-direction:column;gap:8px}
+.job .top{display:flex;gap:8px;align-items:baseline;justify-content:space-between}
+.job .name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.bar{height:8px;border-radius:99px;background:var(--raised);overflow:hidden}
+.bar>div{height:100%;background:var(--accent);transition:width .4s}
+.bar.ok>div{background:var(--ok)} .bar.bad>div{background:var(--danger)}
+.acts{display:flex;gap:8px;flex-wrap:wrap}
+.acts>*{flex:1;min-width:96px;text-align:center}
+a.btn{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;color:var(--text);background:var(--raised);
+  border:1px solid var(--line-hi);border-radius:10px;min-height:48px;padding:0 16px}
+a.btn.main{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600}
+video{width:100%;max-height:60vh;border-radius:10px;background:#000}
+.lock{display:none}
+.lock.show{display:block}
+details summary{min-height:44px;display:flex;align-items:center;color:var(--dim);cursor:pointer}
+@media (max-width:380px){ .card{padding:12px} .chip{padding:0 12px} }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="/icon-192.png" alt="">
+    <h1>ClipForge Remote</h1>
+    <span class="pill off" id="pc"><i></i><span id="pcText">connecting</span></span>
+  </header>
+
+  <div class="card lock" id="lock">
+    <b>Locked</b>
+    <span class="muted">This phone is not signed in (or the access token was changed). Open the private link from ClipForge on your PC again (Settings, Phone remote).</span>
+  </div>
+
+  <section class="card" id="form">
+    <h2>New clip</h2>
+    <div>
+      <label class="l" for="url">Video link</label>
+      <div class="row">
+        <input id="url" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://youtu.be/...">
+        <button id="paste" type="button">Paste</button>
+      </div>
+    </div>
+    <div class="site" id="site">
+      <img id="thumb" alt="">
+      <div class="t"><b id="title"></b><span class="muted"><span class="tag" id="siteTag"></span><span id="dur"></span></span></div>
+    </div>
+    <div class="err" id="urlErr" role="alert"></div>
+
+    <div class="switch"><span>Only this section</span><button type="button" class="chip" id="secToggle" aria-pressed="false">Off</button></div>
+    <div class="times" id="times">
+      <div><label class="l" for="start">Start</label><input id="start" type="text" inputmode="decimal" placeholder="0:30"></div>
+      <div><label class="l" for="end">End</label><input id="end" type="text" inputmode="decimal" placeholder="1:05"></div>
+    </div>
+
+    <div><label class="l">Preset</label><div class="chips" id="presets"></div></div>
+    <div><label class="l">Canvas</label><div class="chips" id="aspect"></div></div>
+    <div><label class="l">Fit</label><div class="chips" id="reframe"></div></div>
+
+    <div class="switch"><span>Captions <span class="muted" id="capNote"></span></span><button type="button" class="chip" id="capToggle" aria-pressed="false">Off</button></div>
+    <div id="styleBox" style="display:none"><label class="l">Caption style</label><div class="chips" id="style"></div></div>
+
+    <div><label class="l">Quality</label><div class="chips" id="quality"></div></div>
+
+    <details>
+      <summary>Trim after download (optional)</summary>
+      <div class="row">
+        <div style="flex:1"><label class="l" for="tstart">From</label><input id="tstart" type="text" inputmode="decimal" placeholder="0:00"></div>
+        <div style="flex:1"><label class="l" for="tend">To</label><input id="tend" type="text" inputmode="decimal" placeholder="end"></div>
+      </div>
+      <div class="muted" style="margin-top:6px">Times count from the start of the downloaded part.</div>
+    </details>
+
+    <button class="primary" id="go" type="button">Start</button>
+    <div class="err" id="formErr" role="alert"></div>
+  </section>
+
+  <section class="card">
+    <h2>Jobs</h2>
+    <div id="jobs" style="display:flex;flex-direction:column;gap:10px"><span class="muted">No jobs yet.</span></div>
+  </section>
+  <div class="muted" style="text-align:center" id="foot"></div>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const store = {
+  get(k, d){ try { const v = localStorage.getItem("cfr." + k); return v === null ? d : JSON.parse(v); } catch(e){ return d; } },
+  set(k, v){ try { localStorage.setItem("cfr." + k, JSON.stringify(v)); } catch(e){} }
+};
+const ASPECTS = [["9:16","9:16"],["4:5","4:5"],["1:1","1:1"],["16:9","16:9"],["source","Original"]];
+const REFRAMES = [["fill","Fill"],["blur","Blur"],["fit","Bars"]];
+const STYLES = [["pop","Pop"],["classic","Classic"],["boxed","Boxed"],["minimal","Minimal"]];
+const PRESETS = [
+  ["tiktok","TikTok / Reels / Shorts",{aspect:"9:16",reframe:"fill",captions:true,style:"pop"}],
+  ["insta","Instagram",{aspect:"4:5",reframe:"fill",captions:true,style:"pop"}],
+  ["square","Square",{aspect:"1:1",reframe:"fill"}],
+  ["youtube","YouTube",{aspect:"16:9",reframe:"fill",captions:false}]
+];
+const S = Object.assign({aspect:"9:16",reframe:"fill",captions:false,style:"pop",quality:"1080",section:false,url:""}, store.get("s", {}));
+let status = null, locked = false, infoTimer = null, infoSeq = 0, polling = null;
+const shareCache = {};
+
+function save(){ store.set("s", {aspect:S.aspect,reframe:S.reframe,captions:S.captions,style:S.style,quality:S.quality}); }
+
+function chips(box, items, key, onPick){
+  box.textContent = "";
+  for (const [val, label, extra] of items){
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "chip"; b.textContent = label; b.dataset.v = val;
+    b.setAttribute("aria-pressed", key && S[key] === val ? "true" : "false");
+    b.addEventListener("click", () => onPick(val, extra));
+    box.appendChild(b);
+  }
+}
+function render(){
+  chips($("presets"), PRESETS, null, (v, p) => {
+    const x = PRESETS.find(q => q[0] === v)[2];
+    S.aspect = x.aspect; S.reframe = x.reframe;
+    if ("captions" in x) S.captions = x.captions && capsOk();
+    if (x.style) S.style = x.style;
+    save(); render();
+  });
+  for (const b of $("presets").children){
+    const x = PRESETS.find(q => q[0] === b.dataset.v)[2];
+    b.setAttribute("aria-pressed", x.aspect === S.aspect && x.reframe === S.reframe ? "true" : "false");
+  }
+  chips($("aspect"), ASPECTS, "aspect", v => { S.aspect = v; save(); render(); });
+  chips($("reframe"), REFRAMES, "reframe", v => { S.reframe = v; save(); render(); });
+  for (const b of $("reframe").children) b.disabled = S.aspect === "source";
+  chips($("style"), STYLES, "style", v => { S.style = v; save(); render(); });
+  const q = (info && info.qualities) || ["best","1080","720","480"];
+  if (!q.includes(S.quality)) S.quality = q.includes("1080") ? "1080" : q[q.length > 1 ? 1 : 0];
+  chips($("quality"), q.map(x => [x, x === "best" ? "Best" : x + "p"]), "quality", v => { S.quality = v; save(); render(); });
+  $("capToggle").setAttribute("aria-pressed", S.captions ? "true" : "false");
+  $("capToggle").textContent = S.captions ? "On" : "Off";
+  $("capToggle").disabled = !capsOk();
+  $("styleBox").style.display = S.captions ? "" : "none";
+  $("secToggle").setAttribute("aria-pressed", S.section ? "true" : "false");
+  $("secToggle").textContent = S.section ? "On" : "Off";
+  $("times").classList.toggle("show", S.section);
+}
+let info = null;
+function capsOk(){ return !status || status.captions_available; }
+
+async function api(method, path, body){
+  const opt = {method, credentials: "same-origin", headers: {}};
+  if (body !== undefined){ opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
+  let r;
+  try { r = await fetch(path, opt); } catch(e){ setPc(false, "PC unreachable"); throw new Error("Can't reach the PC. Is ClipForge running?"); }
+  let data = null;
+  try { data = await r.json(); } catch(e){}
+  if (r.status === 401){ setLocked(true); throw new Error("Not signed in."); }
+  if (r.status === 429) throw new Error("Too many attempts. Wait a minute.");
+  if (!r.ok) throw new Error((data && data.error) || "Request failed (" + r.status + ").");
+  setLocked(false);
+  return data;
+}
+function setLocked(v){
+  locked = v; $("lock").classList.toggle("show", v);
+  if (v){ setPc(false, "locked"); clearTimeout(polling); polling = null; }
+}
+function setPc(on, text){
+  $("pc").className = "pill " + (on ? "on" : "off"); $("pcText").textContent = text;
+}
+function fmtDur(s){
+  if (!s) return ""; s = Math.round(s);
+  const h = Math.floor(s/3600), m = Math.floor(s%3600/60), x = s%60;
+  return h ? h + ":" + String(m).padStart(2,"0") + ":" + String(x).padStart(2,"0") : m + ":" + String(x).padStart(2,"0");
+}
+function fmtSize(n){ return n > 1e9 ? (n/1e9).toFixed(2) + " GB" : (n/1e6).toFixed(1) + " MB"; }
+
+async function loadStatus(){
+  try {
+    status = await api("GET", "/api/status");
+    setPc(true, "PC online");
+    $("foot").textContent = "ClipForge " + status.version + (status.gpu ? " · GPU on" : " · no GPU");
+    $("capNote").textContent = status.captions_available ? "" : "(needs a speech model on the PC)";
+    if (!status.captions_available) S.captions = false;
+    render();
+  } catch(e){ if (!locked) setPc(false, "offline"); }
+}
+
+// ---- link lookup
+function onUrl(){
+  S.url = $("url").value.trim(); $("urlErr").textContent = "";
+  clearTimeout(infoTimer);
+  if (!/^https?:\/\//i.test(S.url)){ info = null; $("site").classList.remove("show"); render(); return; }
+  infoTimer = setTimeout(lookup, 500);
+}
+async function lookup(){
+  const seq = ++infoSeq;
+  $("title").textContent = "Reading the link…"; $("siteTag").textContent = ""; $("dur").textContent = "";
+  $("thumb").removeAttribute("src"); $("site").classList.add("show");
+  try {
+    const d = await api("POST", "/api/info", {url: S.url});
+    if (seq !== infoSeq) return;
+    info = d;
+    $("title").textContent = d.title; $("siteTag").textContent = d.site_label;
+    $("dur").textContent = fmtDur(d.duration);
+    if (d.thumbnail) $("thumb").src = d.thumbnail;
+    render();
+  } catch(e){
+    if (seq !== infoSeq) return;
+    info = null; $("site").classList.remove("show"); $("urlErr").textContent = e.message; render();
+  }
+}
+$("url").addEventListener("input", onUrl);
+$("paste").addEventListener("click", async () => {
+  try { const t = await navigator.clipboard.readText(); $("url").value = (t || "").trim(); onUrl(); }
+  catch(e){ $("urlErr").textContent = "Paste isn't allowed here; long-press the field and choose Paste."; $("url").focus(); }
+});
+$("secToggle").addEventListener("click", () => { S.section = !S.section; render(); });
+$("capToggle").addEventListener("click", () => { S.captions = !S.captions; save(); render(); });
+
+// ---- start
+async function start(){
+  $("formErr").textContent = "";
+  if (!S.url){ $("formErr").textContent = "Paste a video link first."; return; }
+  const body = {url: S.url, quality: S.quality, aspect: S.aspect, reframe: S.reframe,
+                captions: S.captions && capsOk(), caption_style: S.style};
+  if (S.section){
+    const a = $("start").value.trim(), b = $("end").value.trim();
+    if (!a && !b){ $("formErr").textContent = "Enter a start and/or end time, or switch the section off."; return; }
+    if (a) body.start = a; if (b) body.end = b;
+  }
+  const ts = $("tstart").value.trim(), te = $("tend").value.trim();
+  if (ts) body.trim_start = ts; if (te) body.trim_end = te;
+  $("go").disabled = true;
+  try { await api("POST", "/api/jobs", body); await refresh(); window.scrollTo({top: document.body.scrollHeight, behavior: "smooth"}); }
+  catch(e){ $("formErr").textContent = e.message; }
+  finally { $("go").disabled = false; }
+}
+$("go").addEventListener("click", start);
+
+// ---- jobs
+function el(tag, cls, text){ const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+function renderJobs(jobs){
+  const box = $("jobs");
+  if (!jobs.length){ box.textContent = ""; box.appendChild(el("span", "muted", "No jobs yet.")); return; }
+  const keep = new Set(jobs.map(j => j.id));
+  for (const c of [...box.children]) if (!c.dataset || !keep.has(c.dataset.id)) c.remove();
+  let prev = null;
+  for (const j of jobs){
+    let card = box.querySelector('[data-id="' + j.id + '"]');
+    if (!card){ card = el("div", "job"); card.dataset.id = j.id; build(card, j); }
+    update(card, j);
+    box.insertBefore(card, prev ? prev.nextSibling : box.firstChild);
+    prev = card;
+  }
+}
+function build(card, j){
+  const top = el("div", "top"); top.append(el("span", "name"), el("span", "muted st"));
+  const bar = el("div", "bar"); bar.appendChild(document.createElement("div"));
+  card.append(top, bar, el("div", "muted step"), el("div", "err msg"), el("div", "acts"));
+}
+function update(card, j){
+  card.querySelector(".name").textContent = j.title || (j.state === "queued" ? "Waiting…" : "Reading the link…");
+  card.querySelector(".st").textContent = {queued:"Queued",running:Math.round(j.progress*100)+"%",done:"Done",failed:"Failed",cancelled:"Cancelled"}[j.state] || j.state;
+  const bar = card.querySelector(".bar"); bar.className = "bar" + (j.state === "done" ? " ok" : j.state === "failed" ? " bad" : "");
+  bar.firstChild.style.width = Math.round((j.state === "done" ? 1 : j.progress) * 100) + "%";
+  let step = j.step_label || ""; if (j.detail && j.state === "running") step += " · " + j.detail;
+  if (j.state === "done") step = j.filename + " · " + fmtSize(j.size);
+  card.querySelector(".step").textContent = step;
+  const m = card.querySelector(".msg"); m.textContent = j.error || ""; if (!j.error && j.warning){ m.textContent = j.warning; m.style.color = "var(--warn)"; } else m.style.color = "";
+  const acts = card.querySelector(".acts"); const sig = j.state + (j.file_url || "");
+  if (acts.dataset.sig === sig) return; acts.dataset.sig = sig; acts.textContent = "";
+  if (j.state === "queued" || j.state === "running"){
+    const c = el("button", "danger", "Cancel"); c.type = "button";
+    c.onclick = async () => { c.disabled = true; try { await api("DELETE", "/api/jobs/" + j.id); refresh(); } catch(e){ c.disabled = false; } };
+    acts.appendChild(c);
+  } else if (j.state === "done"){
+    const dl = el("a", "btn main", "Download"); dl.href = j.file_url; dl.setAttribute("download", j.filename);
+    acts.appendChild(dl);
+    if (navigator.canShare){
+      const sh = el("button", "", "Share"); sh.type = "button"; sh.onclick = () => share(j, sh); acts.appendChild(sh);
+    }
+    const pv = el("button", "", "Preview"); pv.type = "button";
+    pv.onclick = () => { let v = card.querySelector("video"); if (v){ v.remove(); pv.textContent = "Preview"; return; }
+      v = document.createElement("video"); v.controls = true; v.playsInline = true; v.preload = "metadata"; v.src = j.file_url + "?inline=1"; card.insertBefore(v, acts); pv.textContent = "Hide"; };
+    acts.appendChild(pv);
+    const rm = el("button", "", "Remove"); rm.type = "button";
+    rm.onclick = async () => { try { await api("DELETE", "/api/jobs/" + j.id); refresh(); } catch(e){} };
+    acts.appendChild(rm);
+  } else {
+    const rm = el("button", "", "Dismiss"); rm.type = "button";
+    rm.onclick = async () => { try { await api("DELETE", "/api/jobs/" + j.id); refresh(); } catch(e){} };
+    acts.appendChild(rm);
+  }
+}
+async function share(j, btn){
+  try {
+    let file = shareCache[j.id];
+    if (!file){
+      btn.disabled = true; btn.textContent = "Preparing…";
+      const r = await fetch(j.file_url, {credentials: "same-origin"});
+      if (!r.ok) throw new Error("download failed");
+      file = new File([await r.blob()], j.filename, {type: "video/mp4"});
+      shareCache[j.id] = file; btn.disabled = false;
+    }
+    if (!navigator.canShare({files: [file]})) throw new Error("unsupported");
+    btn.textContent = "Share";
+    await navigator.share({files: [file], title: j.title || j.filename});
+  } catch(e){
+    btn.disabled = false;
+    if (e && e.name === "AbortError"){ btn.textContent = "Share"; return; }
+    if (shareCache[j.id] && e && e.name === "NotAllowedError"){ btn.textContent = "Tap to share"; return; }
+    btn.textContent = "Share"; $("formErr").textContent = "Sharing isn't available here; use Download.";
+  }
+}
+async function refresh(){
+  if (locked) return;
+  try {
+    const d = await api("GET", "/api/jobs"); renderJobs(d.jobs);
+    setPc(true, "PC online");
+    const busy = d.jobs.some(j => j.state === "queued" || j.state === "running");
+    schedule(busy ? 1500 : 6000);
+  } catch(e){ if (!locked) schedule(6000); }
+}
+function schedule(ms){ clearTimeout(polling); if (!locked) polling = setTimeout(refresh, document.hidden ? Math.max(ms, 8000) : ms); }
+document.addEventListener("visibilitychange", () => { if (!document.hidden){ refresh(); loadStatus(); } });
+
+// restore + boot
+$("url").value = ""; render();
+loadStatus().then(refresh);
+</script>
+</body>
+</html>
