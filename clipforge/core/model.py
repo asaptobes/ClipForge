@@ -28,6 +28,10 @@ MAX_VIDEO_TRACKS = 8
 SCALE_MIN = 0.05
 SCALE_MAX = 4.0
 POS_LIMIT = 1.0
+#: Still images have no length of their own: this is the length of a newly added image
+#: clip and ``IMAGE_MAX_DURATION`` the longest an image clip may be stretched to.
+IMAGE_DEFAULT_DURATION = 5.0
+IMAGE_MAX_DURATION = 3600.0
 
 
 class EditError(ValueError):
@@ -83,8 +87,14 @@ class MediaSource:
     file_size: int = 0
     title: str = ""
     source_url: Optional[str] = None
+    #: "video" (a movie file) or "image" (a still picture that can be stretched to any length).
+    kind: str = "video"
     #: Sorted keyframe timestamps (seconds). Filled lazily, only needed for Fast Export.
     keyframes: list[float] = field(default_factory=list, repr=False)
+
+    @property
+    def is_image(self) -> bool:
+        return self.kind == "image"
 
     @property
     def is_vertical(self) -> bool:
@@ -102,7 +112,10 @@ class MediaSource:
     @classmethod
     def from_dict(cls, d: dict) -> "MediaSource":
         known = {f for f in cls.__dataclass_fields__}  # tolerate newer project files
-        return cls(**{k: v for k, v in d.items() if k in known})
+        data = {k: v for k, v in d.items() if k in known}
+        if data.get("kind") not in ("video", "image"):
+            data["kind"] = "video"
+        return cls(**data)
 
 
 @dataclass
@@ -474,6 +487,8 @@ class Timeline:
 
     def _source_duration(self, seg: Segment) -> float:
         src = self.sources.get(seg.source_id)
+        if src is not None and src.is_image:
+            return IMAGE_MAX_DURATION            # a still has no length of its own
         return src.duration if src else float("inf")
 
     def quantize_source_time(self, seg: Segment, source_time: float) -> float:
@@ -563,11 +578,22 @@ class Timeline:
         lane = self.lane_of(segment_id)
         i = self.index_of(segment_id)
         lo = lane[i - 1].timeline_end if i > 0 else 0.0
-        lo = max(lo, seg.timeline_start - seg.source_in)          # source_in >= 0
+        is_image = self.sources[seg.source_id].is_image
+        if not is_image:
+            lo = max(lo, seg.timeline_start - seg.source_in)      # source_in >= 0
         hi = seg.timeline_end - self._frame(seg)
         if hi < lo:
             raise EditError("The clip is too short to trim.")
         new_start = min(max(new_start, lo), hi)
+        if is_image and new_start < seg.timeline_start - EPS:
+            # a picture has no real start: stretch it leftwards by moving it earlier and
+            # lengthening it, keeping the clip's end where it is
+            extra = seg.timeline_start - new_start
+            back = min(seg.source_in, extra)                      # first undo any left shortening
+            seg.source_in -= back
+            seg.timeline_start = new_start
+            seg.source_out = min(seg.source_out + (extra - back), IMAGE_MAX_DURATION)
+            return new_start
         new_in = self.quantize_source_time(seg, seg.source_in + (new_start - seg.timeline_start))
         new_in = min(max(new_in, 0.0), seg.source_out - self._frame(seg))
         applied = seg.timeline_start + (new_in - seg.source_in)
@@ -695,13 +721,13 @@ class Timeline:
         todo: list[Segment] = []
         for v in videos:
             src = self.sources.get(v.source_id)
-            if src is not None and not src.has_audio:
+            if src is not None and (src.is_image or not src.has_audio):
                 continue
             if any(_overlaps(v.timeline_start, v.timeline_end, a) for a in self.audio + todo):
                 continue                         # something already sits on the audio lane there
             todo.append(v)
         if not todo:
-            raise EditError("Nothing to detach: the clip has no audio, or its audio is already detached.")
+            raise EditError("Nothing to detach: the clip has no audio (images have none), or its audio is already detached.")
         made = []
         for v in todo:
             made.append(Segment(new_id(), v.source_id, v.source_in, v.source_out,
@@ -710,6 +736,32 @@ class Timeline:
         self.audio.extend(made)
         self._sort()
         return made
+
+    def set_image_duration(self, segment_id: str, seconds: float) -> float:
+        """Set the length of an image clip, keeping its start. Shrinks to fit the free space
+        before the next clip on its track. Returns the length applied."""
+        seg = self.get(segment_id)
+        src = self.sources.get(seg.source_id)
+        if src is None or not src.is_image:
+            raise EditError("Only image clips can be given a length.")
+        lane = self.lane_of(segment_id)
+        i = self.index_of(segment_id)
+        try:
+            want = float(seconds)
+        except (TypeError, ValueError):
+            raise EditError("Enter a length in seconds.") from None
+        if want != want:
+            raise EditError("Enter a length in seconds.")
+        room = (lane[i + 1].timeline_start - seg.timeline_start) if i + 1 < len(lane) else float("inf")
+        room = min(room, IMAGE_MAX_DURATION - seg.source_in)
+        floor = self._frame(seg)
+        if room < floor - EPS:
+            raise EditError("There is no room to change the length of this clip.")
+        applied = min(max(want, floor), room)
+        if abs(applied - seg.duration) < EPS:
+            raise EditError("The clip already has that length.")
+        seg.source_out = seg.source_in + applied
+        return applied
 
     def set_crop(self, segment_ids: Iterable[str], x: float, x_end: Optional[float] = None) -> None:
         """Set the reframe crop position (0..1) on video clips; ``x_end`` makes it pan."""

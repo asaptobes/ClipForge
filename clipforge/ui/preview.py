@@ -23,6 +23,9 @@ Engine design
   the work is reduced instead of moved: a player is only re-seeked once its previous seek
   produced a picture (or ran out of patience), frames that are already on screen are not
   converted again and a burst of frames is converted once.
+* Still-image clips never use a player: V1 images run on the wall clock (like a gap) while
+  the viewport shows the decoded picture (:class:`ImageStore`, loaded off the GUI thread);
+  overlay images are handed to the viewport like decoded overlay frames.
 * Tracks switched off with the eye button (``Timeline.track_hidden``) are not drawn and not
   heard: their overlay players are parked; a hidden V1 keeps running (it is the clock) but
   its picture is replaced by black and its sound muted.
@@ -45,6 +48,7 @@ from PySide6.QtWidgets import (QComboBox, QGridLayout, QHBoxLayout, QLabel, QSiz
 from ..core.model import POS_LIMIT, SCALE_MAX, SCALE_MIN, MediaSource, Segment
 from ..core.timecode import format_timecode
 from . import icons, theme
+from .imagecache import ImageStore
 
 log = logging.getLogger(__name__)
 
@@ -64,6 +68,11 @@ _FRAME_CLOCK_MS = 250       # frames younger than this drive the playback clock
 _MODE_IDLE, _MODE_MEDIA, _MODE_CLOCK = 0, 1, 2
 
 MSG_CODEC = "This file can't be played in the preview (codec) — export still works"
+
+
+def _is_image(src: Optional[MediaSource]) -> bool:
+    """True for a still-image source: painted from a picture, never played."""
+    return bool(getattr(src, "is_image", False))
 
 
 def _frame_index(t: float, fps: float) -> int:
@@ -1872,6 +1881,8 @@ class PreviewPanel(QWidget):
         self._layers: dict[int, _LayerPlayer] = {}         # one player per overlay track
         self._layer_bad: set[tuple[str, str]] = set()      # (source id, path) a layer can't play
         self._layer_sig: tuple = ()
+        self._images = ImageStore(self)
+        self._images.loaded.connect(self._on_image_loaded)
         self._opacity_busy = False
         self._active: Optional[_Slot] = None
         self._standby: Optional[_Slot] = None
@@ -2271,6 +2282,7 @@ class PreviewPanel(QWidget):
         self._mode = _MODE_IDLE
         self._errors.clear()
         self._no_video.clear()
+        self._images.clear()
         if self._doc.timeline.is_empty():
             self._viewport.show_placeholder()
         else:
@@ -2302,6 +2314,7 @@ class PreviewPanel(QWidget):
             except (RuntimeError, TypeError):
                 pass
         self.release_media()
+        self._images.shutdown()
 
     # diagnostics (also used by the tests) ------------------------------------
     def display_state(self) -> str:
@@ -2668,8 +2681,11 @@ class PreviewPanel(QWidget):
             if seg.layer < 1 or seg.is_audio:
                 continue
             lp = self._layers.get(seg.layer)
-            img = lp.image if (lp is not None and not lp.dead and lp.seg_id == seg.id) else None
             src = self._doc.sources.get(seg.source_id)
+            if _is_image(src):
+                img = self._images.get(src)
+            else:
+                img = lp.image if (lp is not None and not lp.dead and lp.seg_id == seg.id) else None
             if src is not None and src.width > 0 and src.height > 0:
                 aspect = src.width / src.height
             elif img is not None and img.height() > 0:
@@ -2703,9 +2719,11 @@ class PreviewPanel(QWidget):
             lp = self._layers.get(layer)
             src = doc.sources.get(seg.source_id)
             if (src is None or (src.id, src.path) in self._layer_bad
-                    or self._source_problem(src) is not None):
+                    or self._source_problem(src) is not None or _is_image(src)):
                 if lp is not None:
-                    lp.park()
+                    lp.park()                 # (a still has no player: it is painted directly)
+                if _is_image(src):
+                    self._images.get(src)
                 continue
             if lp is None or lp.dead:
                 try:
@@ -2745,7 +2763,9 @@ class PreviewPanel(QWidget):
             lp.set_audio(vol, not audible)
         sig = tuple((s.id, lp.image is not None) for layer, s in sorted(active.items())
                     for lp in [self._layers.get(layer)] if lp is not None) + (
-                        tuple(sorted(active)),)
+                        tuple(sorted(active)),) + tuple(
+            (s.id, self._images.ready(doc.sources[s.source_id])) for _l, s in sorted(active.items())
+            if _is_image(doc.sources.get(s.source_id)))
         if sig != self._layer_sig:
             self._layer_sig = sig
             self._refresh_overlays()
@@ -2889,6 +2909,10 @@ class PreviewPanel(QWidget):
         src = self._doc.sources.get(seg.source_id) if seg is not None else None
         problem = self._source_problem(src) if seg is not None else None
 
+        if seg is not None and problem is None and _is_image(src):
+            self._enter_image(t, seg, src, src_t)
+            return
+
         slot: Optional[_Slot] = None
         pos = 0.0
         if seg is not None and problem is None:
@@ -2969,6 +2993,47 @@ class PreviewPanel(QWidget):
         if self._playing:
             self._cue_next()
 
+    def _enter_image(self, t: float, seg: Segment, src: MediaSource, src_t: float) -> None:
+        """A still-image clip on V1: no player, the wall clock carries the playhead to the
+        end of the clip and the viewport shows the picture."""
+        self._deactivate()
+        self._seg, self._mode = seg, _MODE_CLOCK
+        self._show_image(seg, src, src_t)
+        self._clock_t0, self._clock_wall = t, self._now()
+        self._clock_boundary = max(seg.timeline_end, t)
+        self._set_time(t, force=True)
+        if self._playing:
+            self._cue_next()
+
+    def _show_image(self, seg: Segment, src: MediaSource, src_t: float) -> None:
+        """Put the picture of the V1 still ``seg`` on screen (black while hidden / loading)."""
+        if self._doc.timeline.is_track_hidden(0):
+            self._viewport.show_black()
+            return
+        image = self._images.get(src)
+        if image is None:
+            if self._images.failed(src):
+                self._viewport.show_black("Can't load this image",
+                                          os.path.basename(src.path))
+            else:
+                self._viewport.show_black()               # decoding; shown as soon as it lands
+            return
+        self._viewport.show_frame(image, seg, src_t)
+        self.frameDisplayed.emit(image, seg.to_timeline(src_t))
+
+    def _on_image_loaded(self, source_id: str) -> None:
+        """A picture finished decoding: show it where it is on screen right now."""
+        if self._shut:
+            return
+        seg = self._seg
+        if (seg is not None and seg.source_id == source_id and self._mode == _MODE_CLOCK
+                and seg.layer == 0):
+            src = self._doc.sources.get(source_id)
+            if src is not None and _is_image(src):
+                self._show_image(seg, src, min(max(seg.to_source(self._t), seg.source_in),
+                                               seg.source_out))
+        self._sync_layers()
+
     def _finish(self, dur: float) -> None:
         """Playback reached the end of the timeline: stop there, keep the last frame."""
         self._set_playing(False)
@@ -2992,8 +3057,8 @@ class PreviewPanel(QWidget):
         if (self._mode == _MODE_MEDIA and cur is not None and self._continues(cur, nxt)):
             return
         src = self._doc.sources.get(nxt.source_id)
-        if src is None or self._source_problem(src) is not None:
-            return
+        if src is None or _is_image(src) or self._source_problem(src) is not None:
+            return                                    # (a picture needs no cued player)
         pos = self._frame_pos(src, nxt.source_in)
         keep = (self._active,) if self._active is not None and self._mode == _MODE_MEDIA else ()
         slot = self._obtain_slot(src, pos, keep=keep)

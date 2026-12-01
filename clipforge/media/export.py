@@ -132,7 +132,9 @@ def _output_fps(sources: Sequence[MediaSource], settings: ExportSettings) -> flo
                 return value
         except ValueError:
             pass
-    fps = sources[0].fps if sources else 30.0
+    real = [s for s in sources if not s.is_image]       # a still has no frame rate of its own
+    first = (real or list(sources))[:1]
+    fps = first[0].fps if first else 30.0
     return fps if 1 <= fps <= 240 else 30.0
 
 
@@ -287,6 +289,9 @@ def can_fast_export(sources: dict[str, MediaSource], segments: Sequence[Segment]
                        "video to be re-framed and re-encoded.")
     if settings.captions and captions:
         return False, "Captions are burned into the picture, which needs the video to be re-encoded."
+    if any((src := sources.get(s.source_id)) is not None and src.is_image for s in segments):
+        return False, ("The timeline has image clips, which have to be turned into video, "
+                       "so the export is re-encoded (image clips).")
     if any(s.is_overlay for s in segments):
         return False, ("The timeline has clips on overlay tracks, which have to be composited "
                        "over the base track, so the export is re-encoded.")
@@ -445,6 +450,16 @@ def build_plan(sources: dict[str, MediaSource], segments: Sequence[Segment],
 def _escape_concat(path: str) -> str:
     """Path as written inside single quotes in a concat-demuxer list file."""
     return path.replace("\\", "/").replace("'", "'\\''")
+
+
+def _input_args(src: MediaSource, source_in: float, duration: float, fps_e: str) -> list[str]:
+    """Input options + file for one clip. Video: a fast ``-ss`` seek and ``-t``. Image: the
+    picture is looped into a stream of the output frame rate that lasts ``duration``."""
+    d = _fmt(duration)
+    if src.is_image:
+        return ["-loop", "1", "-framerate", fps_e, "-t", d, "-i", src.path]
+    args = ["-ss", _fmt(source_in)] if source_in > 0 else []
+    return args + ["-t", d, "-i", src.path]
 
 
 def _audio_chain(idx: int, label: str, d: str) -> str:
@@ -719,7 +734,7 @@ def _plan_accurate(*, sources, segs, used, settings, temp_dir, uid, out_path, re
     if (not reframing or reframe == "fit") and any(abs(a - round(out_ar, 2)) > 0.02 for a in mixed):
         plan.warnings.append("Clips with a different aspect ratio are letterboxed to fit the "
                              "output size.")
-    if len({round(s.fps, 2) for s in used}) > 1 and (settings.fps or "source") == "source":
+    if len({round(s.fps, 2) for s in used if not s.is_image}) > 1 and (settings.fps or "source") == "source":
         plan.warnings.append("The clips have different frame rates; all are converted to "
                              f"{fps:g} fps.")
 
@@ -761,9 +776,7 @@ def _plan_accurate(*, sources, segs, used, settings, temp_dir, uid, out_path, re
         dur = seg.duration
         d = _fmt(dur)
         idx = sum(1 for a in inputs if a == "-i")
-        if seg.source_in > 0:
-            inputs += ["-ss", _fmt(seg.source_in)]
-        inputs += ["-t", d, "-i", src.path]
+        inputs += _input_args(src, seg.source_in, dur, fps_e)
 
         if reframing:
             chains.append(_reframe_chain(idx, f"v{i}", d, seg, src, width, height, reframe, fps_e))
@@ -800,9 +813,7 @@ def _plan_accurate(*, sources, segs, used, settings, temp_dir, uid, out_path, re
     prev = "[base]"
     for k, (o, src) in enumerate(zip(osegs, oused)):
         idx = sum(1 for x in inputs if x == "-i")
-        if o.source_in > 0:
-            inputs += ["-ss", _fmt(o.source_in)]
-        inputs += ["-t", _fmt(o.duration), "-i", src.path]
+        inputs += _input_args(src, o.source_in, o.duration, fps_e)
         t0 = o.timeline_start - origin
         ov_chains.append(_overlay_chain(idx, f"o{k}", o, src, width, height, fps_e, t0))
         out = "[outv]" if k == len(osegs) - 1 else f"[m{k}]"

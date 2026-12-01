@@ -50,6 +50,11 @@ from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMenu, QMessageBox, 
                                QSizePolicy, QSlider, QToolButton, QToolTip, QVBoxLayout, QWidget)
 
 from ..core.model import MAX_VIDEO_TRACKS, MediaSource, Segment, Timeline
+
+try:  # defined by the still-image support in the core model
+    from ..core.model import IMAGE_MAX_DURATION
+except ImportError:  # pragma: no cover - defensive
+    IMAGE_MAX_DURATION = 3600.0
 from ..core.timecode import format_timecode
 from ..document import Document
 from . import icons, theme
@@ -80,6 +85,7 @@ RIGHT_PAD = 40             # px after the end of the timeline
 EDGE_GRAB = 7              # px either side of a clip edge that starts a trim
 DRAG_THRESHOLD = 6         # px before a body press becomes a reorder drag
 SNAP_PX = 8                # snapping tolerance in pixels
+MIN_IMAGE_SECONDS = 0.04   # shortest still-image clip the dialog accepts (about one frame)
 MAX_FRAME_PX = 12.0        # maximum zoom: one frame is this many pixels wide
 DEFAULT_PPS = 100.0        # zoom used while the timeline is empty
 RULER_MIN_MAJOR_PX = 96    # minimum distance between labelled ruler ticks
@@ -135,6 +141,11 @@ def _alpha(c: QColor, a: int) -> QColor:
 
 def _clamp(v: float, lo: float, hi: float) -> float:
     return lo if v < lo else hi if v > hi else v
+
+
+def is_image_source(source: Optional[MediaSource]) -> bool:
+    """True for a still-image source (no audio, unbounded length)."""
+    return bool(getattr(source, "is_image", False))
 
 
 def clip_under_playhead(doc: Document) -> Optional[Segment]:
@@ -404,6 +415,7 @@ class TimelineView(QWidget):
             clips = self._doc.timeline.track(layer)
         except Exception:
             return False
+        clips = [s for s in clips if not is_image_source(self._doc.sources.get(s.source_id))]
         return bool(clips) and all(s.muted for s in clips)
 
     def toggle_gutter_button(self, kind: str, layer: int) -> bool:
@@ -413,7 +425,8 @@ class TimelineView(QWidget):
             return False
         if kind == "eye":
             return doc.set_track_hidden(layer, not doc.timeline.is_track_hidden(layer))
-        ids = [s.id for s in doc.timeline.track(layer)]
+        ids = [s.id for s in doc.timeline.track(layer)
+               if not is_image_source(doc.sources.get(s.source_id))]
         if not ids:
             return False
         return doc.set_muted(ids, not self.track_muted(layer))
@@ -424,8 +437,9 @@ class TimelineView(QWidget):
         if kind == "eye":
             return (f"Show {name}" if self._doc.timeline.is_track_hidden(layer)
                     else f"Hide {name} (it is left out of the preview and the export)")
-        if not self._doc.timeline.track(layer):
-            return f"{name} has no clips to mute"
+        if not any(not is_image_source(self._doc.sources.get(s.source_id))
+                   for s in self._doc.timeline.track(layer)):
+            return f"{name} has no clips with sound to mute"
         return f"Unmute all {name} clips" if self.track_muted(layer) else f"Mute all {name} clips"
 
     def _lane_geometry(self, seg: Segment) -> tuple[int, int, int, int, int]:
@@ -889,6 +903,11 @@ class TimelineView(QWidget):
         split = menu.addAction(icons.icon("scissors"), "Split at playhead\tS")
         split.setEnabled(any(s.contains(t) for s in segs))
         split.triggered.connect(lambda: doc.split_at_playhead())
+        images = [s for s in segs if is_image_source(doc.sources.get(s.source_id))]
+        if len(segs) == 1 and images:
+            set_dur = menu.addAction(icons.icon("clock"), "Set duration…")
+            seg_id = segs[0].id
+            set_dur.triggered.connect(lambda: self.set_image_duration_dialog(seg_id))
         if any(not s.is_audio for s in segs):
             detach = menu.addAction(icons.icon("detach-audio"), "Detach audio\tCtrl+Shift+D")
             detach.setEnabled(can_detach_audio(doc))
@@ -911,8 +930,32 @@ class TimelineView(QWidget):
         all_muted = bool(segs) and all(s.muted for s in segs)
         mute = menu.addAction(icons.icon("volume" if all_muted else "volume-x"),
                               "Unmute" if all_muted else "Mute")
+        mute.setEnabled(len(images) < len(segs))
         mute.triggered.connect(lambda: doc.toggle_mute_selected())
         return menu
+
+    def ask_duration(self, current: float) -> Optional[float]:
+        """Ask for a clip length in seconds; ``None`` when cancelled. Tests may replace."""
+        from PySide6.QtWidgets import QInputDialog
+        value, ok = QInputDialog.getDouble(
+            self, "Set duration", "Duration in seconds:", round(current, 2),
+            MIN_IMAGE_SECONDS, IMAGE_MAX_DURATION, 2)
+        return float(value) if ok else None
+
+    def set_image_duration_dialog(self, segment_id: str) -> bool:
+        """Prompt for an exact length and apply it with ``Document.set_image_duration``."""
+        seg = self._segment_by_id(segment_id)
+        if seg is None or not is_image_source(self._doc.sources.get(seg.source_id)):
+            return False
+        value = self.ask_duration(seg.duration)
+        if value is None:
+            return False
+        if not (value == value) or value < MIN_IMAGE_SECONDS or value > IMAGE_MAX_DURATION:
+            QMessageBox.warning(self, "Set duration",
+                                f"Enter a duration between {MIN_IMAGE_SECONDS:g} and "
+                                f"{IMAGE_MAX_DURATION:g} seconds.")
+            return False
+        return bool(self._doc.set_image_duration(seg.id, value))
 
     def build_track_menu(self, layer: int) -> QMenu:
         """Context menu of a video lane: add / remove track."""
@@ -1366,6 +1409,8 @@ class TimelineView(QWidget):
         if n > 1:
             self._paint_gutter(p, pal, area)
         self._paint_ruler(p, pal, area)
+        if drag is not None and drag.kind in ("trim_l", "trim_r"):
+            self._paint_trim_label(p, pal, drag)
         if self._snap_time is not None:
             sx = int(round(self.time_to_x(self._snap_time)))
             snap = QColor(pal.snap_line)
@@ -1373,6 +1418,32 @@ class TimelineView(QWidget):
             p.fillRect(QRect(sx, 0, 1, height), snap)
         self._paint_playhead(p, pal)
         p.end()
+
+    def _paint_trim_label(self, p: QPainter, pal, drag: _Drag) -> None:
+        """Duration read-out beside the edge of a still-image clip being stretched."""
+        seg = self._segment_by_id(drag.seg_id)
+        if seg is None or not is_image_source(self._doc.sources.get(seg.source_id)):
+            return
+        rect = self.clip_rect(seg)
+        font = QFont(self.font())
+        font.setPixelSize(11)
+        font.setBold(True)
+        metrics = QFontMetrics(font)
+        text = f"{seg.duration:.2f} s"
+        w, h = metrics.horizontalAdvance(text) + 14, metrics.height() + 6
+        edge = rect.left() if drag.kind == "trim_l" else rect.right()
+        x = min(max(edge - w / 2.0, self.gutter_width() + 2.0), self.width() - w - 2.0)
+        y = max(rect.top() - h - 3, 2.0)
+        pill = QRectF(x, y, w, h)
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(pal.accent))
+        p.drawRoundedRect(pill, h / 2.0, h / 2.0)
+        p.setFont(font)
+        p.setPen(QColor(pal.accent_text))
+        p.drawText(pill, Qt.AlignmentFlag.AlignCenter, text)
+        p.restore()
 
     def _paint_gutter(self, p: QPainter, pal, area: QRect) -> None:
         """Opaque label column: V<n> ... V1 and the audio lane."""
@@ -1545,12 +1616,17 @@ class TimelineView(QWidget):
         wave_y = thumb_y + thumb_h
         if vb > va:
             if not offline and source is not None:
-                if source.has_video and thumb_h > 0:
-                    self._paint_thumbs(p, pal, seg, source, va, vb, thumb_y, thumb_h, body)
-                self._paint_wave(p, pal, seg, source, va, vb, wave_y, wave_h)
+                if is_image_source(source):
+                    self._paint_image_tiles(p, seg, source, va, vb, thumb_y,
+                                            thumb_h + wave_h, body)
+                else:
+                    if source.has_video and thumb_h > 0:
+                        self._paint_thumbs(p, pal, seg, source, va, vb, thumb_y, thumb_h, body)
+                    self._paint_wave(p, pal, seg, source, va, vb, wave_y, wave_h)
             elif seg.muted:
                 p.fillRect(QRect(va, wave_y, vb - va, wave_h), QColor(pal.clip_muted))
-            p.fillRect(QRect(va, wave_y, vb - va, 1), QColor(0, 0, 0, 70))
+            if not is_image_source(source):
+                p.fillRect(QRect(va, wave_y, vb - va, 1), QColor(0, 0, 0, 70))
             p.fillRect(QRect(va, thumb_y - 1, vb - va, 1), QColor(0, 0, 0, 50))
         if offline:
             p.fillRect(QRectF(cx1, thumb_y, cx2 - cx1, thumb_h + wave_h),
@@ -1594,7 +1670,11 @@ class TimelineView(QWidget):
         p.setFont(font)
         metrics = QFontMetrics(font)
         text_colour = QColor(pal.text)
-        if seg.muted:
+        if is_image_source(source):
+            pm = icons.pixmap("image", pal.text, 13, self.devicePixelRatioF())
+            p.drawPixmap(QPointF(left - 1, clip_y + (header_h - 13) / 2.0), pm)
+            left += 17
+        elif seg.muted:
             dpr = self.devicePixelRatioF()
             pm = icons.pixmap("volume-x", pal.text, 13, dpr)
             p.drawPixmap(QPointF(left - 1, clip_y + (header_h - 13) / 2.0), pm)
@@ -1665,6 +1745,35 @@ class TimelineView(QWidget):
                     self._warn_provider("thumbnails.get")
             if image is not None and not image.isNull():
                 p.drawPixmap(x, y, self._scaled_thumb(image, tile_w, h, dpr))
+            else:
+                p.fillRect(QRect(x, y, tile_w, h), shade_a if k % 2 == 0 else shade_b)
+            p.fillRect(QRect(x, y, 1, h), separator)
+
+    def _paint_image_tiles(self, p: QPainter, seg: Segment, source: MediaSource, va: int,
+                           vb: int, y: int, h: int, body: QColor) -> None:
+        """A still image repeats across the clip like a filmstrip made of one frame."""
+        if h <= 0:
+            return
+        aspect = source.width / source.height if source.width > 0 and source.height > 0 else 16 / 9
+        tile_w = max(8, int(round(h * _clamp(aspect, 0.3, 4.0))))
+        base = int(round(self.time_to_x(seg.timeline_start)))
+        k0 = max(0, (va - base) // tile_w)
+        k1 = (vb - 1 - base) // tile_w
+        image = None
+        if self._thumbs is not None:
+            try:
+                image = self._thumbs.get(source, 0.0)
+            except Exception:
+                self._warn_provider("thumbnails.get")
+        pixmap = None
+        if image is not None and not image.isNull():
+            pixmap = self._scaled_thumb(image, tile_w, h, self.devicePixelRatioF())
+        shade_a, shade_b = body.darker(128), body.darker(140)
+        separator = QColor(0, 0, 0, 55)
+        for k in range(k0, k1 + 1):
+            x = base + k * tile_w
+            if pixmap is not None:
+                p.drawPixmap(x, y, pixmap)
             else:
                 p.fillRect(QRect(x, y, tile_w, h), shade_a if k % 2 == 0 else shade_b)
             p.fillRect(QRect(x, y, 1, h), separator)
@@ -2134,7 +2243,8 @@ class TimelinePanel(QWidget):
         has_selection = bool(segs)
         self.delete_button.setEnabled(has_selection)
         self.ripple_button.setEnabled(has_selection)
-        self.mute_button.setEnabled(has_selection)
+        self.mute_button.setEnabled(has_selection and not all(
+            is_image_source(doc.sources.get(s.source_id)) for s in segs))
         all_muted = has_selection and all(s.muted for s in segs)
         icon_name = "volume-x" if all_muted else "volume"
         if icon_name != self._mute_icon_name:

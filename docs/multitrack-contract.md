@@ -260,3 +260,16 @@ group video clips by `Segment.layer` (or use `timeline.tracks`).
 - Project files: top-level `"hidden_tracks": [..]`; old files load fully visible.
 - Export: hidden tracks are excluded (`build_plan(..., hidden_layers=())`, `ExportJob(..., hidden_layers=())`). A hidden V1 gives a black base.
 - Preview: hidden overlay tracks are neither drawn nor heard; a hidden V1 stays the clock but renders black and silent.
+
+## Image clips (added in 1.5.0)
+
+Still images (PNG/JPG/JPEG/WEBP/BMP) are ordinary clips whose source has no length of its own.
+
+- `model.IMAGE_DEFAULT_DURATION = 5.0`, `model.IMAGE_MAX_DURATION = 3600.0`.
+- `MediaSource.kind: str = "video"` (`"video"` | `"image"`), property `is_image`; serialised, old projects default to `"video"`. Image sources: real `width/height`, `has_audio=False`, `fps=30.0` (nominal), `duration=5.0`, `video_codec="image"`.
+- `probe.IMAGE_EXTENSIONS`, `probe.is_image_path(path)`; `probe.probe_source(path)` returns an image `MediaSource` for those extensions (decoded with Qt, EXIF orientation applied) and raises `MediaError` for unreadable/empty files. `load_keyframes` on an image returns `[0.0]`.
+- `Timeline._source_duration(seg)` is `IMAGE_MAX_DURATION` for images, so `trim_end` / `trim_start` / `split` / `move_to` / `validate` treat the source as 3600 s long: the right edge stretches to any length (>= one frame at 30 fps, limited by the next clip on the track); the left edge clamps at `source_in == 0`. New image clips (`append_source`, `place_source`, `Document.add_source` / `place_on_timeline`) are 5 s long.
+- `Timeline.set_image_duration(segment_id, seconds) -> float` (applied length): keeps the start, clamps to [one frame, free space before the next clip on the track, 3600 s]; `EditError` for non-image clips, NaN, no room, or no change.
+- `Document.set_image_duration(segment_id, seconds) -> bool`: one undo step "Set image duration"; False with a `message` when refused.
+- `Timeline.detach_audio` skips image clips (`EditError` when nothing is left to detach); `Document.detach_audio` returns False.
+- Export: an image clip input is `-loop 1 -framerate <out fps> -t <duration> -i file`, then the same scale/pad/crop/reframe/overlay/transform/opacity chains as video; it never contributes audio (V1 images get `anullsrc`). Output frame rate comes from the first non-image source. `can_fast_export` returns False with a reason containing "image clips"; `mode="fast"` raises `MediaError`.

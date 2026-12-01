@@ -48,6 +48,7 @@ ID_ROLE = Qt.ItemDataRole.UserRole
 TITLE_ROLE = Qt.ItemDataRole.UserRole + 1
 META_ROLE = Qt.ItemDataRole.UserRole + 2
 OFFLINE_ROLE = Qt.ItemDataRole.UserRole + 3
+IMAGE_ROLE = Qt.ItemDataRole.UserRole + 4
 
 
 # ----------------------------------------------------------------- formatting
@@ -113,6 +114,11 @@ def validate_section(start_text: str, end_text: str, duration: float, end_defaul
 def media_meta_text(src: MediaSource) -> str:
     """``1920×1080 · 30 fps · 0:42`` (parts that are unknown are left out)."""
     parts = []
+    if src.is_image:
+        if src.width and src.height:
+            parts.append(f"{src.width}×{src.height}")
+        parts.append("Picture")
+        return DOT.join(parts)
     if src.has_video and src.width and src.height:
         parts.append(f"{src.width}×{src.height}")
         if src.fps:
@@ -148,14 +154,22 @@ def details_for(src: MediaSource) -> list[tuple[str, str]]:
         if src.width and src.height:
             res += f"{DOT}{orientation_text(src)}"
         rows.append(("Resolution", res))
-        rows.append(("Frame rate", f"{src.fps:g} fps" if src.fps else "Unknown"))
-    rows.append(("Duration", format_duration(src.duration)))
-    if src.has_video:
+        if not src.is_image:
+            rows.append(("Frame rate", f"{src.fps:g} fps" if src.fps else "Unknown"))
+    if src.is_image:
+        rows.append(("Type", "Still picture (any length)"))
+    else:
+        rows.append(("Duration", format_duration(src.duration)))
+    if src.is_image:
+        pass
+    elif src.has_video:
         video = (src.video_codec or "Unknown").upper()
         if src.pix_fmt:
             video += f"{DOT}{src.pix_fmt}"
         rows.append(("Video", video))
-    if src.has_audio:
+    if src.is_image:
+        pass                                        # a picture has no sound: no audio rows
+    elif src.has_audio:
         audio = [src.audio_codec.upper() if src.audio_codec else "Audio"]
         if src.sample_rate:
             audio.append(f"{src.sample_rate / 1000:g} kHz")
@@ -189,6 +203,7 @@ def _quality_available(info: object, key: str) -> bool:
 
 # ------------------------------------------------------------------- delegate
 OVERLAY_SCALE = 0.5            # new overlay clips are half the canvas width
+IMAGE_OVERLAY_SCALE = 0.3      # ... a still picture (logo, sticker) is smaller
 
 
 class _MediaDelegate(QStyledItemDelegate):
@@ -214,6 +229,7 @@ class _MediaDelegate(QStyledItemDelegate):
             path.addRoundedRect(rect, theme.RADIUS_SMALL, theme.RADIUS_SMALL)
             painter.fillPath(path, QColor(p.selection if selected else p.raised))
         offline = bool(index.data(OFFLINE_ROLE))
+        is_image = bool(index.data(IMAGE_ROLE))
         sid = index.data(ID_ROLE)
         pr = QRectF(rect.left() + 6, rect.top() + (rect.height() - POSTER_H) / 2,
                     POSTER_W, POSTER_H)
@@ -243,20 +259,21 @@ class _MediaDelegate(QStyledItemDelegate):
         top = int(rect.top()) + (int(rect.height()) - 2 * fm.height() - 3) // 2
         painter.setFont(font)
         badge_w = 0
-        if offline:
+        if offline or is_image:
             bf = painter.font()
             bf.setPointSizeF(max(7.0, font.pointSizeF() - 2))
             bfm = QFontMetrics(bf)
-            label = "Offline"
+            label = "Offline" if offline else "Image"
+            tone = p.warning if offline else p.accent
             badge_w = bfm.horizontalAdvance(label) + 12
             br = QRectF(rect.right() - 6 - badge_w, top + 1, badge_w, bfm.height() + 2)
             bp = QPainterPath()
             bp.addRoundedRect(br, br.height() / 2, br.height() / 2)
-            fill = QColor(p.warning)
+            fill = QColor(tone)
             fill.setAlpha(48)
             painter.fillPath(bp, fill)
             painter.setFont(bf)
-            painter.setPen(QColor(p.warning))
+            painter.setPen(QColor(tone))
             painter.drawText(br, int(Qt.AlignmentFlag.AlignCenter), label)
             painter.setFont(font)
             badge_w += 6
@@ -527,7 +544,7 @@ class LeftPanel(QWidget):
         t = make_label("No media yet", "dim", wrap=True)
         t.setAlignment(Qt.AlignmentFlag.AlignCenter)
         ec.addWidget(t)
-        s = make_label("Import video files or download a video above.", "faint", wrap=True)
+        s = make_label("Import videos or pictures, or download a video above.", "faint", wrap=True)
         s.setAlignment(Qt.AlignmentFlag.AlignCenter)
         ec.addWidget(s)
         self.import_button = primary_button("Import media…", "import")
@@ -1036,6 +1053,7 @@ class LeftPanel(QWidget):
             item.setData(TITLE_ROLE, media_title(src))
             item.setData(META_ROLE, media_meta_text(src))
             item.setData(OFFLINE_ROLE, self._offline[sid])
+            item.setData(IMAGE_ROLE, bool(src.is_image))
             item.setToolTip(src.path)
             item.setSizeHint(QSize(10, ROW_HEIGHT))
             ml.addItem(item)
@@ -1163,7 +1181,8 @@ class LeftPanel(QWidget):
         """Half the canvas width, reduced for tall sources so the clip also stays within
         half the canvas height."""
         ratio = src.width / src.height if src.width > 0 and src.height > 0 else 16 / 9
-        return max(0.1, min(OVERLAY_SCALE, OVERLAY_SCALE * ratio / self._canvas_ratio()))
+        base = IMAGE_OVERLAY_SCALE if src.is_image else OVERLAY_SCALE
+        return max(0.1, min(base, base * ratio / self._canvas_ratio()))
 
     def _overlay_corner(self, src: MediaSource, scale: float) -> tuple[float, float]:
         """Centre offset (fractions of canvas width / height) that puts a clip of the given

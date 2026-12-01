@@ -418,6 +418,17 @@ class Document(QObject):
         self.select([a.id for a in made])
         return True
 
+    def set_image_duration(self, segment_id: str, seconds: float) -> bool:
+        """Set the length of an image clip (keeps its start, shrinks to the free space on
+        its track). One undo step "Set image duration". False (with a message) if refused."""
+        before = self.timeline.snapshot()
+        try:
+            self.timeline.set_image_duration(segment_id, seconds)
+        except EditError as exc:
+            return self._refuse(exc)
+        self._committed("Set image duration", before)
+        return True
+
     def set_crop(self, segment_ids: Iterable[str], x: float, x_end: Optional[float] = None) -> bool:
         """Reframe crop position for video clips (0 left .. 1 right; ``x_end`` pans). One undo step."""
         before = self.timeline.snapshot()

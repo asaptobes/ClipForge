@@ -10,8 +10,8 @@ from collections import OrderedDict
 from typing import Optional
 
 import numpy as np
-from PySide6.QtCore import QObject, Signal
-from PySide6.QtGui import QImage
+from PySide6.QtCore import QObject, QSize, Qt, Signal
+from PySide6.QtGui import QImage, QImageReader
 
 from ..core.model import MediaSource
 
@@ -73,11 +73,14 @@ class ThumbnailProvider(QObject):
 
     # ------------------------------------------------------------------ public
     def get(self, source: MediaSource, time: float) -> Optional[QImage]:
-        """Thumbnail nearest to source ``time`` (quantised to 0.5 s steps internally)."""
-        return self._request(source, _quantise(time))
+        """Thumbnail nearest to source ``time`` (quantised to 0.5 s steps internally).
+        A still image has a single picture, whatever the time."""
+        return self._request(source, 0.0 if source.is_image else _quantise(time))
 
     def poster(self, source: MediaSource) -> Optional[QImage]:
         """Representative frame for the media library (same async behaviour as ``get``)."""
+        if source.is_image:
+            return self._request(source, 0.0)
         return self._request(source, _quantise(max(0.0, source.duration) * 0.1))
 
     def set_cache_dir(self, cache_dir: str) -> None:
@@ -129,7 +132,8 @@ class ThumbnailProvider(QObject):
                 self._queue = [q for q in self._queue if q[0] != key]
             else:
                 self._queued.add(key)
-            self._queue.append((key, source.id, source.path, source.rotation, qt))
+            self._queue.append((key, source.id, source.path,
+                                -1 if source.is_image else source.rotation, qt))
             if self._thread is None:
                 self._thread = threading.Thread(target=self._run, name="thumbnails",
                                                 daemon=True)
@@ -183,7 +187,25 @@ class ThumbnailProvider(QObject):
                 return
 
     @staticmethod
+    def _decode_image(path: str) -> Optional[QImage]:
+        reader = QImageReader(path)
+        reader.setAutoTransform(True)
+        size = reader.size()
+        if size.isValid() and size.height() > 0:
+            w = max(2, int(round(size.width() * THUMB_HEIGHT / size.height())))
+            reader.setScaledSize(QSize(w, THUMB_HEIGHT))
+        img = reader.read()
+        if img.isNull():                        # a format Qt has no plugin for: try FFmpeg
+            return ThumbnailProvider._decode(path, 0, 0.0)
+        if img.height() != THUMB_HEIGHT and img.height() > 0:
+            img = img.scaledToHeight(THUMB_HEIGHT, Qt.TransformationMode.SmoothTransformation)
+        return img
+
+    @staticmethod
     def _decode(path: str, rotation: int, qt: float) -> Optional[QImage]:
+        if rotation < 0:                       # still image: Qt decodes it, no FFmpeg needed
+            return ThumbnailProvider._decode_image(path)
+        rotation = max(0, rotation)
         import av
 
         with av.open(path) as container:

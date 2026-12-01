@@ -7,13 +7,22 @@ import logging
 import os
 from typing import Optional
 
-from ..core.model import MediaSource, new_id
+from ..core.model import IMAGE_DEFAULT_DURATION, MediaSource, new_id
 from . import MediaError
 from . import ffmpeg
 
 log = logging.getLogger(__name__)
 
 SUPPORTED_EXTENSIONS = (".mp4", ".mov", ".mkv", ".webm", ".m4v")
+#: Still pictures that can be placed on the timeline as stretchable clips.
+IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
+#: Frame rate nominally assigned to an image source (only used for edit quantising).
+IMAGE_NOMINAL_FPS = 30.0
+
+
+def is_image_path(path) -> bool:
+    """True when ``path`` has a still-image extension (case-insensitive)."""
+    return os.path.splitext(str(path))[1].lower() in IMAGE_EXTENSIONS
 
 
 def _ratio(text) -> float:
@@ -78,6 +87,9 @@ def probe_source(path: str, *, source_url: Optional[str] = None,
         raise MediaError(f"\"{name}\" could not be read: {exc.strerror or exc}") from exc
     if file_size == 0:
         raise MediaError(f"\"{name}\" is empty (0 bytes). The download or copy may not have finished.")
+
+    if is_image_path(path):
+        return _probe_image(path, name, file_size, source_url, title)
 
     try:
         out = ffmpeg.run_capture(
@@ -161,12 +173,47 @@ def probe_source(path: str, *, source_url: Optional[str] = None,
     )
 
 
+def _probe_image(path: str, name: str, file_size: int, source_url: Optional[str],
+                 title: Optional[str]) -> MediaSource:
+    """Build an image ``MediaSource``: real display size (EXIF orientation applied),
+    no audio, nominal 30 fps and the default clip length."""
+    from PySide6.QtGui import QImageReader
+
+    reader = QImageReader(path)
+    reader.setAutoTransform(True)
+    image = reader.read()
+    if image.isNull() or image.width() <= 0 or image.height() <= 0:
+        log.warning("image %s could not be decoded: %s", path, reader.errorString())
+        raise MediaError(f"\"{name}\" could not be read. The picture is damaged or is not a "
+                         f"supported image.", detail=reader.errorString())
+    width, height = image.width(), image.height()
+    return MediaSource(
+        id=new_id(),
+        path=path,
+        duration=IMAGE_DEFAULT_DURATION,
+        width=width,
+        height=height,
+        fps=IMAGE_NOMINAL_FPS,
+        has_video=True,
+        has_audio=False,
+        video_codec="image",
+        bit_rate=0,
+        file_size=file_size,
+        title=str(title if title is not None else os.path.splitext(name)[0]),
+        source_url=source_url,
+        kind="image",
+    )
+
+
 def load_keyframes(source: MediaSource) -> list[float]:
     """Sorted video keyframe timestamps (seconds); stored on ``source.keyframes`` too.
     Uses packet flags only (no decoding). Blocking.
 
     Times are relative to the container start time, i.e. the same time base FFmpeg
     seeking (``-ss``) and the editing model use."""
+    if source.is_image:
+        source.keyframes = [0.0]                   # a still is one keyframe
+        return source.keyframes
     if not os.path.isfile(source.path):
         raise MediaError(f"File not found: {source.path}")
     try:

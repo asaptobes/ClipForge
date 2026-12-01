@@ -17,7 +17,7 @@ from ..core.model import MediaSource
 from ..core.project import PROJECT_EXTENSION, ProjectError
 from ..document import Document
 from ..media import MediaError, ffmpeg
-from ..media.probe import SUPPORTED_EXTENSIONS, probe_source
+from ..media.probe import IMAGE_EXTENSIONS, SUPPORTED_EXTENSIONS, probe_source
 from ..media.thumbnails import ThumbnailProvider
 from ..media.waveform import WaveformProvider
 from ..settings import Settings
@@ -38,7 +38,11 @@ FILL_ITEMS = [("fill", "Crop"), ("blur", "Blur"), ("fit", "Bars")]
 FILL_TIPS = {"fill": "Crop the picture to fill the canvas", "blur": "Fit the picture over a blurred "
              "copy of itself", "fit": "Fit the whole picture with black bars"}
 
-VIDEO_FILTER = "Video files (*.mp4 *.mov *.mkv *.webm *.m4v);;All files (*.*)"
+_VIDEO_GLOB = " ".join(f"*{e}" for e in SUPPORTED_EXTENSIONS)
+_IMAGE_GLOB = " ".join(f"*{e}" for e in IMAGE_EXTENSIONS)
+VIDEO_FILTER = (f"Video and image files ({_VIDEO_GLOB} {_IMAGE_GLOB});;Video files ({_VIDEO_GLOB});;"
+                f"Image files ({_IMAGE_GLOB});;All files (*.*)")
+MEDIA_EXTENSIONS = SUPPORTED_EXTENSIONS + IMAGE_EXTENSIONS
 PROJECT_FILTER = f"ClipForge project (*{PROJECT_EXTENSION})"
 
 
@@ -161,7 +165,7 @@ class MainWindow(QMainWindow):
         self.act_open = a("Open Project", self.open_project, ["Ctrl+O"], "open")
         self.act_save = a("Save Project", self.save_project, ["Ctrl+S"], "save")
         self.act_save_as = a("Save Project As…", self.save_project_as, ["Ctrl+Shift+S"])
-        self.act_import = a("Import Video", self.import_dialog, ["Ctrl+I"], "import")
+        self.act_import = a("Import Media", self.import_dialog, ["Ctrl+I"], "import")
         self.act_settings = a("Settings", self.open_settings, ["Ctrl+,"], "settings")
         self.act_export = a("Export", self.open_export, ["Ctrl+E"], "export")
         self.act_captions = a("Captions", self.open_captions, ["Ctrl+Shift+C"], "captions",
@@ -504,7 +508,14 @@ class MainWindow(QMainWindow):
             if not quiet:
                 QMessageBox.warning(self, "Can't use this file", str(exc))
             return False
-        if abs(probed.duration - src.duration) > max(0.5, src.frame_duration * 3):
+        if probed.is_image != src.is_image:
+            if not quiet:
+                QMessageBox.warning(self, "Can't use this file",
+                                    "A picture can only be relinked to a picture, and a video "
+                                    "to a video.")
+            return False
+        if (not src.is_image and not probed.is_image
+                and abs(probed.duration - src.duration) > max(0.5, src.frame_duration * 3)):
             if quiet:
                 return False
             answer = QMessageBox.question(
@@ -572,7 +583,7 @@ class MainWindow(QMainWindow):
     # ----------------------------------------------------------------- import
     def import_dialog(self) -> None:
         start = self.settings.download_dir if os.path.isdir(self.settings.download_dir) else ""
-        files, _ = QFileDialog.getOpenFileNames(self, "Import Video", start, VIDEO_FILTER)
+        files, _ = QFileDialog.getOpenFileNames(self, "Import Media", start, VIDEO_FILTER)
         if files:
             self.import_files(files)
 
@@ -763,14 +774,14 @@ class MainWindow(QMainWindow):
         return [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
-        ok = (SUPPORTED_EXTENSIONS + (PROJECT_EXTENSION,))
+        ok = (MEDIA_EXTENSIONS + (PROJECT_EXTENSION,))
         if any(p.lower().endswith(ok) for p in self._dropped_paths(event)):
             event.acceptProposedAction()
 
     def dropEvent(self, event: QDropEvent) -> None:
         dropped = self._dropped_paths(event)
         projects = [p for p in dropped if p.lower().endswith(PROJECT_EXTENSION)]
-        videos = [p for p in dropped if p.lower().endswith(SUPPORTED_EXTENSIONS)]
+        videos = [p for p in dropped if p.lower().endswith(MEDIA_EXTENSIONS)]
         event.acceptProposedAction()
         if projects:
             QTimer.singleShot(0, lambda: self.open_project(projects[0]))
