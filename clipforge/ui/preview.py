@@ -1391,7 +1391,8 @@ class _Slot:
             except (RuntimeError, TypeError):
                 pass
         try:
-            self.player.stop()
+            # no synchronous stop(): it can block forever while the backend is mid seek/load;
+            # setSource(QUrl()) stops and unloads without waiting on the decoder
             self.player.setSource(QUrl())        # closes the file handle
             self.player.setVideoSink(None)
             self.player.setAudioOutput(None)
@@ -1507,7 +1508,8 @@ class _AudioLane:
         self.target = None
         if not self.dead:
             try:
-                self.player.stop()
+                # no synchronous stop(): it can block forever while the backend is mid seek/load;
+                # setSource(QUrl()) stops and unloads without waiting on the decoder
                 self.player.setSource(QUrl())
             except RuntimeError:
                 pass
@@ -1591,7 +1593,8 @@ class _AudioLane:
             except (RuntimeError, TypeError):
                 pass
         try:
-            self.player.stop()
+            # no synchronous stop(): it can block forever while the backend is mid seek/load;
+            # setSource(QUrl()) stops and unloads without waiting on the decoder
             self.player.setSource(QUrl())
             self.player.setAudioOutput(None)
         except RuntimeError:
@@ -1693,7 +1696,8 @@ class _LayerPlayer:
         self.image_start = -1.0
         if not self.dead:
             try:
-                self.player.stop()
+                # no synchronous stop(): it can block forever while the backend is mid seek/load;
+                # setSource(QUrl()) stops and unloads without waiting on the decoder
                 self.player.setSource(QUrl())
             except RuntimeError:
                 pass
@@ -1792,7 +1796,8 @@ class _LayerPlayer:
             except (RuntimeError, TypeError):
                 pass
         try:
-            self.player.stop()
+            # no synchronous stop(): it can block forever while the backend is mid seek/load;
+            # setSource(QUrl()) stops and unloads without waiting on the decoder
             self.player.setSource(QUrl())
             self.player.setVideoSink(None)
             self.player.setAudioOutput(None)

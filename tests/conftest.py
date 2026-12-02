@@ -285,3 +285,82 @@ def run_job(job, *, cancel_when=None, timeout: float = 120.0) -> JobResult:
     for _ in range(5):
         app.processEvents()
     return res
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """Let Qt Multimedia finish tearing down before the interpreter exits.
+
+    Players / sinks / audio outputs are released with ``deleteLater()``; pumping the event
+    loop and collecting the Python wrappers here keeps their backend threads from being
+    destroyed in the middle of interpreter shutdown (which aborts the process).
+    """
+    import gc
+
+    try:
+        from PySide6.QtCore import QCoreApplication, QEvent
+    except Exception:
+        return
+    app = QCoreApplication.instance()
+    if app is None:
+        return
+    import time
+
+    from PySide6.QtWidgets import QApplication
+
+    if isinstance(app, QApplication):
+        for w in QApplication.topLevelWidgets():
+            try:
+                w.close()
+                w.deleteLater()
+            except RuntimeError:
+                pass
+    for _ in range(3):
+        gc.collect()
+        end = time.monotonic() + 0.3
+        while time.monotonic() < end:
+            app.processEvents()
+            app.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+            time.sleep(0.01)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _silent_audio_output():
+    """Keep the suite silent: the synthetic media carries a test tone and the preview plays it.
+
+    ``preview.QAudioOutput`` is replaced by a subclass whose real device is always muted at
+    volume 0, while ``volume()`` / ``isMuted()`` report what the application last set, so the
+    tests that assert mute / volume behaviour read unchanged values.
+    """
+    try:
+        from PySide6.QtMultimedia import QAudioOutput
+        from clipforge.ui import preview
+    except Exception:
+        yield
+        return
+
+    class SilentAudioOutput(QAudioOutput):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._app_volume = 1.0
+            self._app_muted = False
+            super().setVolume(0.0)
+            super().setMuted(True)
+
+        def setVolume(self, volume):
+            self._app_volume = max(0.0, min(1.0, float(volume)))
+
+        def volume(self):
+            return self._app_volume
+
+        def setMuted(self, muted):
+            self._app_muted = bool(muted)
+
+        def isMuted(self):
+            return self._app_muted
+
+    original = preview.QAudioOutput
+    preview.QAudioOutput = SilentAudioOutput
+    try:
+        yield
+    finally:
+        preview.QAudioOutput = original

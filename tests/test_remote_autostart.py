@@ -54,6 +54,13 @@ class FakeWinreg(types.SimpleNamespace):
         del self.values[name]
 
 
+def _free_port() -> int:
+    import socket
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
 @pytest.fixture()
 def reg(monkeypatch):
     fake = FakeWinreg()
@@ -131,7 +138,7 @@ def test_close_hides_to_tray_while_remote_runs(qtbot, tmp_path, monkeypatch):
     monkeypatch.setattr(QSystemTrayIcon, "isVisible", lambda self: True)
     monkeypatch.setattr(QSystemTrayIcon, "showMessage", lambda self, *a: None)
     s = Settings.load(tmp_path / "s.json")
-    s.remote_enabled, s.remote_port = True, 0 + 18765
+    s.remote_enabled, s.remote_port = True, _free_port()
     s.temp_dir, s.remote_output_dir = str(tmp_path / "t"), str(tmp_path / "o")
     win = QMainWindow()
     qtbot.addWidget(win)
